@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>✋ Hand Gesture Controller</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box;}
+:root{
+  --c:#00ffe7;--p:#ff2d78;--g:#39ff14;--y:#ffd700;
+  --bg:#020812;--f1:'Orbitron',sans-serif;--f2:'Share Tech Mono',monospace;
+}
+html,body{
+  width:100%;height:100%;overflow:hidden;
+  background:var(--bg);color:var(--c);
+  font-family:var(--f2);touch-action:none;
+}
+
+/* ── PERMISSION OVERLAY ─────────────────────────── */
+#overlay{
+  position:fixed;inset:0;z-index:999;
+  background:radial-gradient(ellipse at 50% 40%,#001828 0%,#020812 100%);
+  display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:18px;padding:24px;
+  transition:opacity .6s,visibility .6s;
+}
+#overlay.gone{opacity:0;visibility:hidden;pointer-events:none;}
+.big-title{
+  font-family:var(--f1);font-weight:900;
+  font-size:clamp(22px,7vw,48px);letter-spacing:4px;
+  text-align:center;line-height:1.2;
+  background:linear-gradient(135deg,#00ffe7,#ff2d78);
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+}
+.sub{
+  font-size:clamp(11px,3vw,14px);color:rgba(0,255,231,.55);
+  letter-spacing:2px;text-align:center;line-height:1.9;max-width:440px;
+}
+.grid6{
+  display:grid;grid-template-columns:repeat(3,1fr);
+  gap:10px;width:100%;max-width:440px;
+}
+.card{
+  background:rgba(0,255,231,.05);
+  border:1px solid rgba(0,255,231,.2);
+  border-radius:12px;padding:14px 8px;
+  text-align:center;font-size:clamp(10px,2.8vw,12px);
+  letter-spacing:1px;line-height:1.9;
+}
+.card em{font-size:clamp(22px,6vw,30px);display:block;margin-bottom:4px;font-style:normal;}
+
+/* START BUTTON */
+#btnStart{
+  width:100%;max-width:340px;padding:17px;
+  font-family:var(--f1);font-size:clamp(13px,4vw,16px);
+  font-weight:900;letter-spacing:3px;text-transform:uppercase;
+  color:#020812;background:linear-gradient(135deg,#00ffe7,#00b5a0);
+  border:none;border-radius:6px;cursor:pointer;
+  box-shadow:0 0 35px rgba(0,255,231,.5);
+  transition:transform .15s;position:relative;overflow:hidden;
+  -webkit-tap-highlight-color:transparent;
+}
+#btnStart:active{transform:scale(.96);}
+#btnStart::after{
+  content:'';position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);
+  transform:translateX(-100%);animation:sh 2s infinite;
+}
+@keyframes sh{to{transform:translateX(100%);}}
+
+/* ERROR */
+#errBox{
+  display:none;max-width:400px;width:100%;
+  background:rgba(255,45,120,.1);border:1px solid rgba(255,45,120,.4);
+  border-radius:10px;padding:16px 18px;
+  font-size:12px;letter-spacing:1px;line-height:2;
+  color:#ff8ab0;text-align:center;
+}
+#errBox.show{display:block;}
+
+/* LOADER */
+#loader{display:none;flex-direction:column;align-items:center;gap:12px;}
+#loader.show{display:flex;}
+.spin{width:52px;height:52px;border-radius:50%;
+  border:3px solid rgba(0,255,231,.15);border-top-color:var(--c);
+  animation:rot 1s linear infinite;}
+@keyframes rot{to{transform:rotate(360deg);}}
+.lbl{font-size:11px;letter-spacing:2px;color:rgba(0,255,231,.6);text-align:center;}
+.hint{font-size:10px;letter-spacing:1px;color:rgba(0,255,231,.3);text-align:center;line-height:2;}
+
+/* ── MAIN APP ───────────────────────────────────── */
+#app{
+  display:none;position:fixed;inset:0;
+  flex-direction:column;
+}
+#app.show{display:flex;}
+
+/* Header */
+#hdr{
+  height:44px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 12px;
+  background:rgba(2,8,18,.92);
+  border-bottom:1px solid rgba(0,255,231,.18);
+  position:relative;z-index:20;
+}
+.htitle{
+  font-family:var(--f1);font-size:clamp(9px,3vw,13px);
+  font-weight:900;letter-spacing:3px;
+  color:var(--c);text-shadow:0 0 12px var(--c);
+}
+.hright{display:flex;gap:10px;align-items:center;font-size:10px;letter-spacing:1px;}
+.dot{
+  width:7px;height:7px;border-radius:50%;
+  background:#2a2a2a;display:inline-block;margin-right:4px;
+  transition:.4s;vertical-align:middle;
+}
+.dot.on {background:var(--g);box-shadow:0 0 8px var(--g);}
+.dot.warn{background:var(--y);box-shadow:0 0 8px var(--y);}
+#fpsEl{font-family:var(--f1);font-size:10px;color:var(--y);}
+
+/* Stage — main canvas area */
+#stage{
+  flex:1;position:relative;overflow:hidden;
+  background:#000;
+}
+
+/* ── WEBCAM (live feed background) ── */
+#webcam{
+  position:absolute;inset:0;
+  width:100%;height:100%;
+  object-fit:cover;
+  transform:scaleX(-1);          /* mirror so it feels natural */
+  opacity:.35;                    /* dim so overlays are visible */
+  z-index:1;
+}
+
+/* All canvases sit on top of webcam */
+#stage canvas{
+  position:absolute;inset:0;
+  width:100%;height:100%;
+}
+#cObj  {z-index:3;}   /* 3D object */
+#cFx   {z-index:4;}   /* particles + trail */
+#cLand {z-index:5;}   /* hand skeleton */
+
+/* Gesture bubble */
+#bubble{
+  position:absolute;bottom:64px;left:50%;transform:translateX(-50%);
+  z-index:15;
+  background:rgba(2,8,18,.88);
+  border:1px solid var(--c);border-radius:30px;
+  padding:9px 24px;
+  font-family:var(--f1);font-size:clamp(9px,3vw,12px);
+  letter-spacing:2px;white-space:nowrap;
+  text-shadow:0 0 8px var(--c);
+  backdrop-filter:blur(12px);pointer-events:none;
+}
+
+/* Shape buttons — top right */
+#shpBar{
+  position:absolute;top:10px;right:10px;z-index:15;
+  display:flex;flex-direction:column;gap:5px;
+}
+.sbtn{
+  background:rgba(2,8,18,.82);
+  border:1px solid rgba(0,255,231,.2);border-radius:6px;
+  padding:6px 10px;font-family:var(--f2);font-size:9px;
+  letter-spacing:2px;color:rgba(0,255,231,.5);
+  cursor:pointer;transition:.2s;
+  -webkit-tap-highlight-color:transparent;
+}
+.sbtn.on{border-color:var(--c);color:var(--c);background:rgba(0,255,231,.13);}
+
+/* Color dots — top left */
+#clrBar{
+  position:absolute;top:10px;left:10px;z-index:15;
+  display:flex;flex-direction:column;gap:6px;
+}
+.cdot{
+  width:26px;height:26px;border-radius:50%;
+  cursor:pointer;border:2px solid transparent;transition:.2s;
+  -webkit-tap-highlight-color:transparent;
+}
+.cdot.on{border-color:#fff;transform:scale(1.25);box-shadow:0 0 10px currentColor;}
+
+/* Info strip — center top */
+#infoStrip{
+  position:absolute;top:10px;left:50%;transform:translateX(-50%);
+  z-index:15;
+  background:rgba(2,8,18,.75);
+  border:1px solid rgba(0,255,231,.15);
+  border-radius:8px;padding:7px 14px;
+  display:flex;gap:14px;align-items:center;
+  pointer-events:none;
+}
+.ii{display:flex;flex-direction:column;align-items:center;gap:2px;}
+.il{font-size:8px;letter-spacing:2px;color:rgba(0,255,231,.3);}
+.iv{font-family:var(--f1);font-size:11px;color:var(--c);}
+
+/* Bottom gesture bar */
+#gbar{
+  height:52px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-around;
+  padding:0 6px;gap:3px;
+  background:rgba(2,8,18,.95);
+  border-top:1px solid rgba(0,255,231,.12);
+  overflow-x:auto;position:relative;z-index:20;
+}
+.gbtn{
+  display:flex;flex-direction:column;align-items:center;gap:1px;
+  padding:4px 8px;border:1px solid rgba(0,255,231,.1);
+  border-radius:5px;min-width:44px;flex-shrink:0;
+  font-size:8px;letter-spacing:1px;color:rgba(0,255,231,.35);
+  transition:.2s;
+}
+.gbtn .gi{font-size:17px;}
+.gbtn.on{
+  border-color:var(--c);color:var(--c);
+  background:rgba(0,255,231,.1);
+  box-shadow:0 0 10px rgba(0,255,231,.3);
+}
+
+/* Scanlines overlay */
+body::after{
+  content:'';position:fixed;inset:0;z-index:999;pointer-events:none;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,.04) 2px,rgba(0,0,0,.04) 4px);
+}
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════
+     PERMISSION SCREEN
+══════════════════════════════════════════════ -->
+<div id="overlay">
+  <div class="big-title">✋ HAND GESTURE<br>NEURAL INTERFACE</div>
+  <div class="sub">Apna haath camera ke saamne rakho.<br>Sab kuch on-device hota hai — kuch bhi send nahi hota.</div>
+  <div class="grid6">
+    <div class="card"><em>🔄</em>Open Hand<br>=Rotate</div>
+    <div class="card"><em>🤏</em>Pinch<br>=Zoom</div>
+    <div class="card"><em>☝️</em>Point<br>=Draw</div>
+    <div class="card"><em>✊</em>Fist<br>=Freeze</div>
+    <div class="card"><em>✌️</em>Peace<br>=Color</div>
+    <div class="card"><em>👍</em>Thumb<br>=Spin</div>
+  </div>
+  <div id="errBox"></div>
+  <div id="loader">
+    <div class="spin"></div>
+    <div class="lbl" id="ldMsg">Please wait…</div>
+  </div>
+  <button id="btnStart">⚡ ACTIVATE — CAMERA ALLOW KARO</button>
+  <div class="hint">
+    Chrome browser required · Camera allow karo · Achhi roshni mein use karo<br>
+    Pehli baar 5-10 sec lagenge (AI model download hoga)
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════
+     MAIN APP
+══════════════════════════════════════════════ -->
+<div id="app">
+
+  <!-- Header -->
+  <div id="hdr">
+    <div class="htitle">✋ GESTURE·OS</div>
+    <div class="hright">
+      <span><span class="dot" id="dCam"></span>CAM</span>
+      <span><span class="dot" id="dML"></span>ML</span>
+      <span><span class="dot" id="dHand"></span>HAND</span>
+      <span id="fpsEl">0FPS</span>
+    </div>
+  </div>
+
+  <!-- Stage -->
+  <div id="stage">
+
+    <!-- Live webcam feed (background) -->
+    <video id="webcam" autoplay playsinline muted></video>
+
+    <!-- 3D Object canvas -->
+    <canvas id="cObj"></canvas>
+
+    <!-- Particles + Trail canvas -->
+    <canvas id="cFx"></canvas>
+
+    <!-- Hand skeleton canvas -->
+    <canvas id="cLand"></canvas>
+
+    <!-- Shape selector -->
+    <div id="shpBar">
+      <button class="sbtn on" data-s="cube">CUBE</button>
+      <button class="sbtn" data-s="sphere">SPHERE</button>
+      <button class="sbtn" data-s="torus">TORUS</button>
+      <button class="sbtn" data-s="pyramid">PYRA</button>
+    </div>
+
+    <!-- Color picker -->
+    <div id="clrBar">
+      <div class="cdot on" style="background:#00ffe7" data-c="#00ffe7"></div>
+      <div class="cdot" style="background:#ff2d78" data-c="#ff2d78"></div>
+      <div class="cdot" style="background:#ffd700" data-c="#ffd700"></div>
+      <div class="cdot" style="background:#39ff14" data-c="#39ff14"></div>
+      <div class="cdot" style="background:#bf5fff" data-c="#bf5fff"></div>
+      <div class="cdot" style="background:#ff6a00" data-c="#ff6a00"></div>
+    </div>
+
+    <!-- Info strip -->
+    <div id="infoStrip">
+      <div class="ii"><div class="il">ROT·X</div><div class="iv" id="iRX">0°</div></div>
+      <div class="ii"><div class="il">ROT·Y</div><div class="iv" id="iRY">0°</div></div>
+      <div class="ii"><div class="il">SCALE</div><div class="iv" id="iSC">1.0</div></div>
+      <div class="ii"><div class="il">GESTURE</div><div class="iv" id="iGS">—</div></div>
+    </div>
+
+    <!-- Gesture bubble -->
+    <div id="bubble">👋 HAATH DIKHAO</div>
+
+  </div><!-- /stage -->
+
+  <!-- Bottom bar -->
+  <div id="gbar">
+    <div class="gbtn" id="gbOpen"><span class="gi">🖐️</span>ROTATE</div>
+    <div class="gbtn" id="gbPinch"><span class="gi">🤏</span>ZOOM</div>
+    <div class="gbtn" id="gbPoint"><span class="gi">☝️</span>DRAW</div>
+    <div class="gbtn" id="gbFist"><span class="gi">✊</span>FREEZE</div>
+    <div class="gbtn" id="gbPeace"><span class="gi">✌️</span>COLOR</div>
+    <div class="gbtn" id="gbThumb"><span class="gi">👍</span>SPIN</div>
+    <div class="gbtn" id="gbWave"><span class="gi">🌊</span>BOOM</div>
+  </div>
+
+</div><!-- /app -->
+
+<!-- ══════════════════════════════════════════════
+     JAVASCRIPT
+══════════════════════════════════════════════ -->
+<script>
+/* ════════════════════════════════════════════════
+   STATE
+════════════════════════════════════════════════ */
+const COLORS = ['#00ffe7','#ff2d78','#ffd700','#39ff14','#bf5fff','#ff6a00'];
+const ST = {
+  rotX:0, rotY:0, scale:1,
+  frozen:false, autoSpin:false,
+  color:'#00ffe7', colorIdx:0,
+  shape:'cube',
+  particles:[], trail:[],
+  fpsArr:[], lastT:0,
+  prevHX:.5, waveHist:[],
+  peaceF:0, exploded:false,
+  handVisible:false,
+};
+
+/* ════════════════════════════════════════════════
+   CANVAS REFS
+════════════════════════════════════════════════ */
+const cObj  = document.getElementById('cObj');
+const cFx   = document.getElementById('cFx');
+const cLand = document.getElementById('cLand');
+const ctxO  = cObj.getContext('2d');
+const ctxF  = cFx.getContext('2d');
+const ctxL  = cLand.getContext('2d');
+
+function resize(){
+  const st = document.getElementById('stage');
+  const W = st.clientWidth, H = st.clientHeight;
+  [cObj,cFx,cLand].forEach(c=>{c.width=W;c.height=H;});
+}
+window.addEventListener('resize', resize);
+
+/* ════════════════════════════════════════════════
+   3D SHAPES
+════════════════════════════════════════════════ */
+const SHAPES = {
+  cube:{
+    v:[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]],
+    e:[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]],
+    f:[[0,1,2,3],[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,3,7,4],[1,2,6,5]]
+  },
+  sphere:(()=>{
+    const v=[],e=[],f=[],R=8,S=12;
+    for(let i=0;i<=R;i++){const p=i/R*Math.PI;for(let j=0;j<S;j++){const t=j/S*Math.PI*2;v.push([Math.sin(p)*Math.cos(t),Math.cos(p),Math.sin(p)*Math.sin(t)]);}}
+    for(let i=0;i<R;i++)for(let j=0;j<S;j++){const a=i*S+j,b=i*S+(j+1)%S,c=(i+1)*S+j,d=(i+1)*S+(j+1)%S;e.push([a,b],[a,c]);f.push([a,b,d,c]);}
+    return{v,e,f};
+  })(),
+  torus:(()=>{
+    const v=[],e=[],f=[],Rv=1.2,rv=.4,rings=18,segs=13;
+    for(let i=0;i<rings;i++){const t=i/rings*Math.PI*2;for(let j=0;j<segs;j++){const p=j/segs*Math.PI*2;v.push([(Rv+rv*Math.cos(p))*Math.cos(t),rv*Math.sin(p),(Rv+rv*Math.cos(p))*Math.sin(t)]);}}
+    for(let i=0;i<rings;i++)for(let j=0;j<segs;j++){const a=i*segs+j,b=i*segs+(j+1)%segs,c=((i+1)%rings)*segs+j,d=((i+1)%rings)*segs+(j+1)%segs;e.push([a,b],[a,c]);f.push([a,b,d,c]);}
+    return{v,e,f};
+  })(),
+  pyramid:{
+    v:[[0,1.6,0],[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1]],
+    e:[[0,1],[0,2],[0,3],[0,4],[1,2],[2,3],[3,4],[4,1]],
+    f:[[1,2,3,4],[0,1,2],[0,2,3],[0,3,4],[0,4,1]]
+  }
+};
+
+function rotP(p,rx,ry){
+  let[x,y,z]=p,c,s;
+  c=Math.cos(ry);s=Math.sin(ry);[x,z]=[x*c-z*s,x*s+z*c];
+  c=Math.cos(rx);s=Math.sin(rx);[y,z]=[y*c-z*s,y*s+z*c];
+  return[x,y,z];
+}
+function prj(p,cx,cy,fov){const z=p[2]+fov;return[(p[0]/z)*fov+cx,(p[1]/z)*fov+cy,z];}
+function h2rgb(h){return[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];}
+
+function draw3D(){
+  const W=cObj.width,H=cObj.height;
+  ctxO.clearRect(0,0,W,H);
+
+  const sh=SHAPES[ST.shape];
+  const cx=W/2,cy=H/2;
+  const fov=Math.min(W,H)*.5;
+  const sc=Math.min(W,H)*.22*ST.scale;
+  const [r,g,b]=h2rgb(ST.color);
+
+  const pts=sh.v.map(v=>prj(rotP([v[0]*sc,v[1]*sc,v[2]*sc],ST.rotX,ST.rotY),cx,cy,fov));
+
+  // faces
+  sh.f.forEach(face=>{
+    const ps=face.map(i=>pts[i]);
+    const az=ps.reduce((s,p)=>s+p[2],0)/ps.length;
+    const al=Math.max(.04,Math.min(.22,az/fov*.5));
+    ctxO.beginPath();
+    ps.forEach((p,i)=>i===0?ctxO.moveTo(p[0],p[1]):ctxO.lineTo(p[0],p[1]));
+    ctxO.closePath();
+    ctxO.fillStyle=`rgba(${r},${g},${b},${al})`;
+    ctxO.fill();
+  });
+
+  // edges
+  ctxO.shadowColor=ST.color;
+  ctxO.shadowBlur=16;
+  sh.e.forEach(([a,bb])=>{
+    const pa=pts[a],pb=pts[bb];
+    const al=Math.max(.25,Math.min(1,(pa[2]+pb[2])*.5/fov*.9));
+    ctxO.beginPath();ctxO.moveTo(pa[0],pa[1]);ctxO.lineTo(pb[0],pb[1]);
+    ctxO.strokeStyle=`rgba(${r},${g},${b},${al})`;
+    ctxO.lineWidth=Math.max(.8,sc/55);
+    ctxO.stroke();
+  });
+  ctxO.shadowBlur=0;
+
+  // vertex dots
+  pts.forEach(p=>{
+    ctxO.beginPath();ctxO.arc(p[0],p[1],3.5,0,Math.PI*2);
+    ctxO.fillStyle=ST.color;
+    ctxO.shadowColor=ST.color;ctxO.shadowBlur=20;
+    ctxO.fill();ctxO.shadowBlur=0;
+  });
+}
+
+/* ════════════════════════════════════════════════
+   PARTICLES
+════════════════════════════════════════════════ */
+function boom(x,y,n=60){
+  const[r,g,b]=h2rgb(ST.color);
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2,sp=2+Math.random()*7;
+    ST.particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,
+      rad:2+Math.random()*4,life:1,decay:.013+Math.random()*.02,
+      rgb:`${r},${g},${b}`});
+  }
+}
+
+/* ════════════════════════════════════════════════
+   RENDER LOOP
+════════════════════════════════════════════════ */
+let autoAng=0;
+function loop(ts){
+  requestAnimationFrame(loop);
+  const W=cFx.width,H=cFx.height;
+
+  // FPS
+  const dt=ts-ST.lastT;ST.lastT=ts;
+  if(dt>0){ST.fpsArr.push(1000/dt);if(ST.fpsArr.length>30)ST.fpsArr.shift();}
+  document.getElementById('fpsEl').textContent=
+    Math.round(ST.fpsArr.reduce((a,b)=>a+b,0)/(ST.fpsArr.length||1))+'FPS';
+
+  // Clear FX canvas
+  ctxF.clearRect(0,0,W,H);
+
+  // Trail
+  if(ST.trail.length>1){
+    for(let i=1;i<ST.trail.length;i++){
+      const p=ST.trail[i],pp=ST.trail[i-1];
+      const al=(i/ST.trail.length)*.9,lw=1+(i/ST.trail.length)*5;
+      const[r,g,b]=h2rgb(ST.color);
+      ctxF.beginPath();ctxF.moveTo(pp.x,pp.y);ctxF.lineTo(p.x,p.y);
+      ctxF.strokeStyle=`rgba(${r},${g},${b},${al})`;
+      ctxF.lineWidth=lw;ctxF.lineCap='round';
+      ctxF.shadowColor=ST.color;ctxF.shadowBlur=14;
+      ctxF.stroke();ctxF.shadowBlur=0;
+    }
+  }
+
+  // Particles
+  ST.particles=ST.particles.filter(p=>p.life>0);
+  ST.particles.forEach(p=>{
+    p.x+=p.vx;p.y+=p.vy;p.vy+=.08;p.vx*=.97;p.life-=p.decay;
+    ctxF.beginPath();ctxF.arc(p.x,p.y,p.rad*p.life,0,Math.PI*2);
+    ctxF.fillStyle=`rgba(${p.rgb},${Math.max(0,p.life)})`;
+    ctxF.shadowColor=`rgb(${p.rgb})`;ctxF.shadowBlur=12;
+    ctxF.fill();ctxF.shadowBlur=0;
+  });
+
+  // Auto-spin
+  if(!ST.frozen&&ST.autoSpin){autoAng+=.018;ST.rotY=autoAng;}
+
+  draw3D();
+
+  // Info update
+  document.getElementById('iRX').textContent=(ST.rotX*(180/Math.PI)).toFixed(0)+'°';
+  document.getElementById('iRY').textContent=(ST.rotY*(180/Math.PI)).toFixed(0)+'°';
+  document.getElementById('iSC').textContent=ST.scale.toFixed(2);
+}
+requestAnimationFrame(loop);
+
+/* ════════════════════════════════════════════════
+   HAND SKELETON DRAW
+════════════════════════════════════════════════ */
+const CONN=[
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [0,9],[9,10],[10,11],[11,12],
+  [0,13],[13,14],[14,15],[15,16],
+  [0,17],[17,18],[18,19],[19,20],
+  [5,9],[9,13],[13,17]
+];
+function drawSkeleton(lm,W,H,label){
+  // MediaPipe gives normalized coords 0-1
+  // We mirror X because webcam is mirrored
+  const toC=lp=>({x:(1-lp.x)*W, y:lp.y*H});
+  const pts=lm.map(toC);
+  const c=ST.color;
+  ctxL.clearRect(0,0,W,H);
+
+  // Connections
+  ctxL.shadowColor=c;ctxL.shadowBlur=8;
+  CONN.forEach(([a,b])=>{
+    ctxL.beginPath();ctxL.moveTo(pts[a].x,pts[a].y);ctxL.lineTo(pts[b].x,pts[b].y);
+    ctxL.strokeStyle=c+'bb';ctxL.lineWidth=2.5;ctxL.stroke();
+  });
+  ctxL.shadowBlur=0;
+
+  // Joints
+  pts.forEach((p,i)=>{
+    const tip=[4,8,12,16,20].includes(i);
+    ctxL.beginPath();ctxL.arc(p.x,p.y,tip?8:5,0,Math.PI*2);
+    ctxL.fillStyle=tip?c:c+'77';
+    ctxL.shadowColor=c;ctxL.shadowBlur=tip?24:12;
+    ctxL.fill();ctxL.shadowBlur=0;
+  });
+
+  // Label at wrist
+  ctxL.fillStyle=c;
+  ctxL.font='bold 12px "Share Tech Mono"';
+  ctxL.fillText('['+label+']',pts[0].x+14,pts[0].y-12);
+}
+
+/* ════════════════════════════════════════════════
+   GESTURE CLASSIFIER
+════════════════════════════════════════════════ */
+function d(a,b){const dx=a.x-b.x,dy=a.y-b.y,dz=(a.z||0)-(b.z||0);return Math.sqrt(dx*dx+dy*dy+dz*dz);}
+
+function classify(lm){
+  const palm=d(lm[0],lm[5]);
+  // Finger tips vs pip joints — extended if tip farther from wrist than pip
+  const iE=d(lm[8],lm[0])>d(lm[6],lm[0]);
+  const mE=d(lm[12],lm[0])>d(lm[10],lm[0]);
+  const rE=d(lm[16],lm[0])>d(lm[14],lm[0]);
+  const pE=d(lm[20],lm[0])>d(lm[18],lm[0]);
+  const tE=d(lm[4],lm[17])>palm*.9;
+  const pinch=d(lm[4],lm[8]);
+  const ec=[iE,mE,rE,pE].filter(Boolean).length;
+
+  if(pinch<palm*.38&&ec<=2)return'pinch';
+  if(!iE&&!mE&&!rE&&!pE&&!tE)return'fist';
+  if(iE&&!mE&&!rE&&!pE)return'point';
+  if(iE&&mE&&!rE&&!pE)return'peace';
+  if(!iE&&!mE&&!rE&&!pE&&tE)return'thumbUp';
+  if(iE&&mE&&rE&&pE)return'open';
+  return'none';
+}
+
+/* ════════════════════════════════════════════════
+   GESTURE → ACTION
+════════════════════════════════════════════════ */
+const LABELS={
+  open:'🖐️ OPEN — ROTATING 3D',
+  pinch:'🤏 PINCH — ZOOMING',
+  point:'☝️ POINT — DRAWING',
+  fist:'✊ FIST — FROZEN',
+  peace:'✌️ PEACE — COLOR SHIFT',
+  thumbUp:'👍 THUMB — AUTO SPIN',
+  wave:'🌊 WAVE — BOOM!',
+  none:'👋 HAATH DIKHAO'
+};
+const GMAP={open:'gbOpen',pinch:'gbPinch',point:'gbPoint',fist:'gbFist',peace:'gbPeace',wave:'gbWave',thumbUp:'gbThumb'};
+
+function applyGesture(g,lm,W,H){
+  // Mirror wrist coords
+  const wx=1-lm[0].x, wy=lm[0].y;
+  const palm=d(lm[0],lm[5]);
+  const pinchD=d(lm[4],lm[8]);
+  const ixM=(1-lm[8].x)*W, iyM=lm[8].y*H;
+
+  // Wave detection
+  ST.waveHist.push(Math.abs(wx-ST.prevHX));
+  if(ST.waveHist.length>14)ST.waveHist.shift();
+  const avgW=ST.waveHist.reduce((a,b)=>a+b,0)/ST.waveHist.length;
+  ST.prevHX=wx;
+
+  let fg=g;
+  if(g==='open'&&avgW>.025)fg='wave';
+
+  // Bubble text
+  document.getElementById('bubble').textContent=LABELS[fg]||LABELS.none;
+  document.getElementById('iGS').textContent=fg.slice(0,6).toUpperCase();
+
+  // Bottom bar highlight
+  Object.values(GMAP).forEach(id=>document.getElementById(id).classList.remove('on'));
+  if(GMAP[fg])document.getElementById(GMAP[fg]).classList.add('on');
+
+  switch(fg){
+    case'open':
+      if(!ST.frozen){
+        const tx=(wx-.5)*Math.PI*2.2;
+        const ty=(wy-.5)*Math.PI*1.6;
+        ST.rotY+=(tx-ST.rotY)*.12;
+        ST.rotX+=(ty-ST.rotX)*.12;
+        ST.autoSpin=false;
+      }
+      break;
+
+    case'pinch':{
+      const ns=.35+(pinchD/palm)*2.6;
+      ST.scale+=(Math.max(.25,Math.min(3.5,ns))-ST.scale)*.1;
+      ST.frozen=false;ST.autoSpin=false;
+      break;
+    }
+
+    case'point':
+      ST.frozen=false;
+      ST.trail.push({x:ixM,y:iyM});
+      if(ST.trail.length>120)ST.trail.shift();
+      if(Math.random()>.72)boom(ixM,iyM,5);
+      break;
+
+    case'fist':
+      ST.frozen=true;ST.trail=[];
+      break;
+
+    case'peace':
+      ST.frozen=false;
+      ST.peaceF++;
+      if(ST.peaceF>40){
+        ST.peaceF=0;
+        ST.colorIdx=(ST.colorIdx+1)%COLORS.length;
+        ST.color=COLORS[ST.colorIdx];
+        updateSwatches(ST.color);
+        boom(W/2,H/2,55);
+      }
+      break;
+
+    case'thumbUp':
+      ST.autoSpin=true;ST.frozen=false;
+      break;
+
+    case'wave':
+      if(!ST.exploded){
+        ST.exploded=true;
+        boom((1-lm[0].x)*W,lm[0].y*H,100);
+        setTimeout(()=>{ST.exploded=false;},800);
+      }
+      break;
+
+    default:
+      if(g==='none'){ST.peaceF=0;}
+  }
+}
+
+/* ════════════════════════════════════════════════
+   MEDIAPIPE RESULTS CALLBACK
+════════════════════════════════════════════════ */
+function onResults(results){
+  const W=cLand.width,H=cLand.height;
+
+  if(!results.multiHandLandmarks||!results.multiHandLandmarks.length){
+    ctxL.clearRect(0,0,W,H);
+    setDot('dHand','');
+    document.getElementById('bubble').textContent='👋 HAATH DIKHAO';
+    Object.values(GMAP).forEach(id=>document.getElementById(id).classList.remove('on'));
+    document.getElementById('iGS').textContent='—';
+    ST.handVisible=false;
+    return;
+  }
+
+  ST.handVisible=true;
+  setDot('dHand','on');
+
+  const lm=results.multiHandLandmarks[0];
+  const g=classify(lm);
+  applyGesture(g,lm,W,H);
+  drawSkeleton(lm,W,H,g==='none'?'HAND':g.toUpperCase());
+}
+
+/* ════════════════════════════════════════════════
+   UI HELPERS
+════════════════════════════════════════════════ */
+function setDot(id,st){
+  const el=document.getElementById(id);
+  el.className='dot'+(st==='on'?' on':st==='warn'?' warn':'');
+}
+function showErr(msg){
+  const e=document.getElementById('errBox');
+  e.innerHTML=msg;e.classList.add('show');
+  document.getElementById('loader').classList.remove('show');
+  document.getElementById('btnStart').style.display='block';
+  document.getElementById('btnStart').textContent='🔄 DOBARA KOSHISH KARO';
+}
+function setLd(t){document.getElementById('ldMsg').textContent=t;}
+function updateSwatches(c){
+  document.querySelectorAll('.cdot').forEach(d=>d.classList.toggle('on',d.dataset.c===c));
+}
+
+/* ════════════════════════════════════════════════
+   SCRIPT LOADER
+════════════════════════════════════════════════ */
+function loadJS(src){
+  return new Promise((res,rej)=>{
+    if(document.querySelector(`script[src="${src}"]`)){res();return;}
+    const s=document.createElement('script');
+    s.src=src;s.crossOrigin='anonymous';
+    s.onload=res;
+    s.onerror=()=>rej(new Error('Script load fail: '+src));
+    document.head.appendChild(s);
+  });
+}
+
+/* ════════════════════════════════════════════════
+   MAIN INIT — runs on button click
+════════════════════════════════════════════════ */
+async function init(){
+  document.getElementById('btnStart').style.display='none';
+  document.getElementById('errBox').classList.remove('show');
+  document.getElementById('loader').classList.add('show');
+
+  /* ── Step 1: Camera permission ── */
+  setLd('📷 Camera permission maang raha hun…');
+  let stream;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({
+      video:{
+        width:{ideal:1280,max:1920},
+        height:{ideal:720,max:1080},
+        facingMode:'user',
+        frameRate:{ideal:30}
+      },
+      audio:false
+    });
+  }catch(e){
+    const msgs={
+      NotAllowedError:'❌ Camera permission DENY kar di.<br><br>'+
+        'Address bar mein 📷 icon tap karo → Camera = Allow karo → Reload karo.',
+      NotFoundError:'❌ Is device mein camera nahi mila.',
+      NotReadableError:'❌ Camera doosri app use kar rahi hai. Doosri apps band karo.',
+      OverconstrainedError:'❌ Camera resolution issue. Retry karo.',
+    };
+    showErr(msgs[e.name]||'❌ Camera Error: '+e.name+'<br>'+e.message);
+    return;
+  }
+
+  /* ── Step 2: Attach webcam video ── */
+  const vid=document.getElementById('webcam');
+  vid.srcObject=stream;
+  try{
+    await new Promise((res,rej)=>{
+      vid.onloadedmetadata=()=>{vid.play().then(res).catch(rej);};
+      setTimeout(()=>rej(new Error('Video timeout')),10000);
+    });
+  }catch(e){showErr('❌ Video start error: '+e.message);return;}
+  setDot('dCam','on');
+
+  /* ── Step 3: Load MediaPipe ── */
+  setLd('🧠 AI model download ho raha hai (5-10 sec)…');
+  try{
+    await loadJS('https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js');
+    await loadJS('https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js');
+  }catch(e){
+    showErr('❌ MediaPipe load fail.<br>Internet check karo.<br><small>'+e.message+'</small>');
+    return;
+  }
+  if(typeof Hands==='undefined'){
+    showErr('❌ MediaPipe properly load nahi hua. Page reload karo.');
+    return;
+  }
+
+  /* ── Step 4: Init Hands model ── */
+  setLd('⚙️ Neural network initialize ho raha hai…');
+  let hands;
+  try{
+    hands=new Hands({
+      locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${f}`
+    });
+    hands.setOptions({
+      maxNumHands:1,
+      modelComplexity:1,
+      minDetectionConfidence:.65,
+      minTrackingConfidence:.55
+    });
+    hands.onResults(onResults);
+  }catch(e){showErr('❌ Hands init fail: '+e.message);return;}
+
+  /* ── Step 5: Start detection loop ── */
+  setLd('🚀 Detection loop shuru ho raha hai…');
+  try{
+    const cam=new Camera(vid,{
+      onFrame:async()=>{
+        try{await hands.send({image:vid});}catch(_){}
+      },
+      width:640,height:480
+    });
+    await cam.start();
+  }catch(e){showErr('❌ Camera loop error: '+e.message);return;}
+
+  setDot('dML','on');
+
+  /* ── Step 6: Show app ── */
+  resize();
+  document.getElementById('overlay').classList.add('gone');
+  document.getElementById('app').classList.add('show');
+
+  // Spawn welcome particles
+  setTimeout(()=>{
+    const W=cFx.width,H=cFx.height;
+    boom(W/2,H/2,80);
+  },300);
+}
+
+/* ════════════════════════════════════════════════
+   BUTTON & CONTROL EVENTS
+════════════════════════════════════════════════ */
+document.getElementById('btnStart').addEventListener('click',init);
+
+document.querySelectorAll('[data-s]').forEach(b=>{
+  b.addEventListener('click',()=>{
+    ST.shape=b.dataset.s;
+    document.querySelectorAll('[data-s]').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+  });
+});
+
+document.querySelectorAll('.cdot').forEach(d=>{
+  d.addEventListener('click',()=>{
+    ST.color=d.dataset.c;
+    ST.colorIdx=COLORS.indexOf(ST.color);
+    updateSwatches(ST.color);
+  });
+});
+
+/* Keyboard controls (desktop fallback) */
+document.addEventListener('keydown',e=>{
+  switch(e.key){
+    case'ArrowLeft': ST.rotY-=.08; break;
+    case'ArrowRight':ST.rotY+=.08; break;
+    case'ArrowUp':   ST.rotX-=.08; break;
+    case'ArrowDown': ST.rotX+=.08; break;
+    case' ': e.preventDefault();ST.frozen=!ST.frozen; break;
+    case'e': boom(cFx.width/2,cFx.height/2,80); break;
+    case's': ST.autoSpin=!ST.autoSpin; break;
+    case'c': ST.trail=[]; break;
+  }
+});
+</script>
+</body>
+</html>
